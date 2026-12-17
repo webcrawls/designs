@@ -1,10 +1,17 @@
 <script lang="ts">
+    /* A matrix-style animation running in the browser window. */
+
     import { browser } from "$app/env";
     import { onDestroy, onMount } from "svelte";
 
     const cellWidth = 16;
     const cellHeight = 16;
+
+    /* User settings */
+    const textRenderStyle: "basic" | "binary" | "magic" = "magic"
     const tickSpeed = 50;
+
+    const MAGIC_CHARACTERS = "!\"#$%&*+-/<=>@?"
 
     let hCells = $state(0);
     let vCells = $state(0);
@@ -75,6 +82,32 @@
         return 0.0
     }
 
+    const fmix32 = (h: number) => {
+        h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+        h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+        return (h ^ (h >>> 16)) >>> 0;
+    };
+
+    const hash2 = (x: number, y: number, seed = 0) =>
+        fmix32(seed ^ Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1));
+
+    const HASH_SEED = 69420
+
+    const getCellBit = (x: number, y: number) => hash2(x, y, HASH_SEED) & 1
+
+    const getCellMagic = (x: number, y: number) =>
+        MAGIC_CHARACTERS[hash2(x, y, HASH_SEED) % MAGIC_CHARACTERS.length]
+
+    const getCellChar = (x: number, y: number) => {
+        if (textRenderStyle === "basic") {
+            return 'a'
+        } else if (textRenderStyle === "binary") {
+            return getCellBit(x, y)
+        } else if (textRenderStyle === "magic") {
+            return getCellMagic(x, y)
+        }
+    }
+
     onMount(() => {
         if (!browser) return;
 
@@ -97,7 +130,7 @@
 <main>
     {#each { length: vCells } as _, y}
         {#each { length: hCells } as _, x}
-            <p class="cell" style="--cell-y: {y}; --cell-x: {x}; --cell-opacity: {getCellOpacity(x, y)};">a</p>
+            <p class="cell" style="--cell-y: {y}; --cell-x: {x}; --cell-opacity: {getCellOpacity(x, y)};">{getCellChar(x, y)}</p>
         {/each}
     {/each}
 </main>
