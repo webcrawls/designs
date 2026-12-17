@@ -1,4 +1,5 @@
 <script lang="ts">
+    import Navbar from "#lib/Navbar.svelte";
     /* A matrix-style animation running in the browser window. */
 
     import { browser } from "$app/env";
@@ -10,6 +11,7 @@
     /* User settings */
     const textRenderStyle: "basic" | "binary" | "magic" = "magic"
     const tickSpeed = 50;
+    const trailProbability = 0.1;
 
     const MAGIC_CHARACTERS = "!\"#$%&*+-/<=>@?"
 
@@ -34,8 +36,7 @@
 
         trails = trails.filter(item => item[1] - 3 <= vCells)
 
-        /* If random 10% of the time, add a trail; [random int between 0 and hCells, 0] */
-        if (Math.random() < 0.1) {
+        if (Math.random() < trailProbability) {
             trails = [...trails, [randomIntRange(0, hCells), 0]]
         }
 
@@ -74,7 +75,6 @@
                 } else if (trailY === y + 6) {
                     return 0.3
                 }
-
 
             }
         }
@@ -127,6 +127,8 @@
     });
 </script>
 
+<Navbar title="designs/matrix" />
+
 <main>
     {#each { length: vCells } as _, y}
         {#each { length: hCells } as _, x}
@@ -136,7 +138,7 @@
 </main>
 
 <style>
-    :global(body) {
+    main {
         background-color: black;
         color: white;
         font-family: monospace;
@@ -147,9 +149,6 @@
 
         margin: 0;
         padding: 0;
-    }
-
-    main {
         position: relative;
 
         width: 100%;
@@ -164,8 +163,7 @@
         top: calc(16px * var(--cell-y));
     }
 
-    p,
-    :global(body) {
+    p {
         margin: 0;
         padding: 0;
     }
