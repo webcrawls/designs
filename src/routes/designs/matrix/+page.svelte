@@ -4,7 +4,7 @@
 
     const cellWidth = 16;
     const cellHeight = 16;
-    const tickSpeed = 30;
+    const tickSpeed = 50;
 
     let hCells = $state(0);
     let vCells = $state(0);
@@ -22,18 +22,17 @@
 
             y += 1
 
-            if (y > vCells) {
-                y = 0
-            }
-
             return [x, y]
         })
+
+        trails = trails.filter(item => item[1] - 3 <= vCells)
 
         /* If random 10% of the time, add a trail; [random int between 0 and hCells, 0] */
         if (Math.random() < 0.1) {
             trails = [...trails, [randomIntRange(0, hCells), 0]]
         }
 
+        console.log({trails})
 
 
         setTimeout(() => {
@@ -55,14 +54,18 @@
             if (trailX === x) {
                 if (trailY === y) {
                     return 1.0                    
-                }
-
-                if (numberWithinRange(y, trailY, 2)) {
+                } else if (trailY === y + 1) {
                     return 0.8
-                } else if (numberWithinRange(y, trailY, 3)) {
+                } else if (trailY === y + 2) {
+                    return 0.7
+                } else if (trailY === y + 3) {
                     return 0.6
-                } else if (numberWithinRange(y, trailY, 4)) {
+                } else if (trailY === y + 4) {
+                    return 0.5
+                } else if (trailY === y + 5) {
                     return 0.4
+                } else if (trailY === y + 6) {
+                    return 0.3
                 }
 
 
