@@ -1,228 +1,282 @@
 <script lang="ts">
-    /* A matrix-style animation running in the browser window. */
+    /* A matrix-style animation running in the browser window.
+     *
+     * Layers, back to front:
+     *   1. Gradient background (CSS, derived from mainColour)
+     *   2. Static background text: the whole grid as one dimmed <pre>
+     *   3. Twinkles: a small pool of cells that fade in and out
+     *   4. Trails: one element per trail, holding only its own cells
+     *
+     * Every glyph comes from hash2(x, y), so a cell shows the same character
+     * whichever layer draws it, and trails stay fixed to the grid as they fall.
+     */
 
-    import { browser } from "$app/env";
-    import { redirect } from "@sveltejs/kit";
-    import { onDestroy, onMount } from "svelte";
+    import { onMount, untrack } from "svelte";
 
-    let mainEl: HTMLElement = null;
+    type TextStyle = "basic" | "binary" | "magic";
+    type Trail = { id: number; x: number; head: number };
+    type Twinkle = { x: number; y: number; delay: number };
 
-    let cellWidth = $state(0);
-    let cellHeight = $state(16);
-    let screenWidth = $state(0);
-    let screenHeight = $state(0);
+    /* ---- User settings (to be driven by the Sidebar later) ---- */
 
-    let horizontalCells = $derived(screenWidth / cellWidth)
-    let verticalCells = $derived(screenHeight / cellHeight)
+    let textStyle = $state<TextStyle>("magic");
+    let mainColour = $state("#00ff41"); // any CSS colour; gradient + head colour derive from it
+    let fontSize = $state(16); // px
+    let lineHeight = $state(1.1); // multiple of fontSize
+    let tickSpeed = $state(50); // ms per step
+    let trailLength = $state(12); // cells, including the head
+    let spawnCount = $state(5); // spawn rolls per tick
+    let spawnChance = $state(0.99); // probability that each roll spawns a trail
+    let backgroundOpacity = $state(0.08); // opacity of the static text layer
+    let twinkleCount = $state(30); // cells twinkling at any one time
+    let twinkleDuration = $state(4000); // ms for one fade in + out
 
-    const getFontWidth = () => {
-        const probe = document.createElement("span");
-        probe.textContent = "0";
-        mainEl.appendChild(probe);
-        let rect = probe.getBoundingClientRect(); // ~9.6 at 16px
-        cellWidth = rect.width
-        cellHeight = rect.height
-        probe.remove();
+    const MAGIC_CHARACTERS = "!\"#$%&*+-/<=>@?";
+    const HASH_SEED = 69420;
+    const PROBE_LENGTH = 64; // measure many glyphs at once for sub-pixel accuracy
+
+    /* ---- Deterministic characters ---- */
+
+    const fmix32 = (h: number) => {
+        h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+        h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+        return (h ^ (h >>> 16)) >>> 0;
     };
 
-    let dimensions = $derived({
-            x: screenWidth / cellWidth,
-            y: screenHeight / cellHeight,
+    const hash2 = (x: number, y: number, seed = 0) =>
+        fmix32(seed ^ Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1));
+
+    const charAt = (x: number, y: number): string => {
+        switch (textStyle) {
+            case "basic":
+                return "a";
+            case "binary":
+                return String(hash2(x, y, HASH_SEED) & 1);
+            case "magic":
+                return MAGIC_CHARACTERS[hash2(x, y, HASH_SEED) % MAGIC_CHARACTERS.length];
+        }
+    };
+
+    /* ---- Grid measurement ---- */
+
+    let probeEl = $state<HTMLElement>();
+    let screenWidth = $state(0);
+    let screenHeight = $state(0);
+    let cellWidth = $state(0);
+
+    const cellHeight = $derived(Math.ceil(fontSize * lineHeight));
+    const cols = $derived(cellWidth > 0 ? Math.ceil(screenWidth / cellWidth) : 0);
+    const rows = $derived(cellHeight > 0 ? Math.ceil(screenHeight / cellHeight) : 0);
+
+    const measure = () => {
+        if (!probeEl) return;
+        cellWidth = probeEl.getBoundingClientRect().width / PROBE_LENGTH;
+    };
+
+    // Re-measure whenever the font size changes (effects run after the DOM updates).
+    $effect(() => {
+        fontSize;
+        measure();
     });
 
-    $inspect(dimensions);
+    /* ---- Background text ---- */
 
-    // const cellWidth = 16;
-    // const cellHeight = 16;
+    const backgroundText = $derived.by(() => {
+        const lines: string[] = [];
+        for (let y = 0; y < rows; y++) {
+            let line = "";
+            for (let x = 0; x < cols; x++) line += charAt(x, y);
+            lines.push(line);
+        }
+        return lines.join("\n");
+    });
 
-    // /* User settings */
-    // const textRenderStyle: "basic" | "binary" | "magic" = "magic"
-    // const tickSpeed = 50;
-    // const trailProbability = 0.1;
+    /* ---- Trails ---- */
 
-    // const MAGIC_CHARACTERS = "!\"#$%&*+-/<=>@?"
+    let trails = $state.raw<Trail[]>([]);
+    let nextTrailId = 0;
 
-    let hCells = $state(0);
-    let vCells = $state(0);
-    // let tick = $state(0);
-    // let tickHandle = $state(null);
+    const randomInt = (max: number) => Math.floor(Math.random() * max); // [0, max)
 
-    // let trails = $state([[0, 0]])
+    const step = () => {
+        const next = trails
+            .map((trail) => ({ ...trail, head: trail.head + 1 }))
+            // Keep a trail until its last cell has fallen past the bottom row.
+            .filter((trail) => trail.head - trailLength + 1 < rows);
 
-    const matrix = () => {
-        if (!browser) return;
+        for (let i = 0; i < spawnCount; i++) {
+            if (cols > 0 && Math.random() < spawnChance) {
+                next.push({ id: nextTrailId++, x: randomInt(cols), head: 0 });
+            }
+        }
 
-        return {
-            start: () => {},
-            stop: () => {},
-            dimensions: () => {
-                return;
-            },
-        };
+        trails = next;
+    };
+
+    // Characters above the head, top to bottom (the head is rendered separately).
+    const trailBody = (trail: Trail) => {
+        const chars: string[] = [];
+        for (let y = trail.head - trailLength + 1; y < trail.head; y++) {
+            chars.push(charAt(trail.x, y));
+        }
+        return chars.join("\n");
+    };
+
+    /* ---- Twinkles ---- */
+
+    let twinkles = $state<Twinkle[]>([]);
+
+    const randomCell = () => ({ x: randomInt(cols), y: randomInt(rows) });
+
+    // Rebuild the pool when the grid or the count changes. Negative delays
+    // stagger the animations so they don't all pulse together.
+    $effect(() => {
+        if (cols === 0 || rows === 0) {
+            twinkles = [];
+            return;
+        }
+        const duration = untrack(() => twinkleDuration);
+        twinkles = Array.from({ length: twinkleCount }, () => ({
+            ...randomCell(),
+            delay: -Math.random() * duration,
+        }));
+    });
+
+    // Called at the end of each fade cycle (while invisible): jump to a new cell.
+    const moveTwinkle = (i: number) => {
+        twinkles[i] = { ...randomCell(), delay: twinkles[i].delay };
+    };
+
+    /* ---- Loop ---- */
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const loop = () => {
+        step();
+        timer = setTimeout(loop, tickSpeed); // reads tickSpeed each time, so changes apply live
     };
 
     onMount(() => {
-        if (!browser) return;
-
-
-        screenWidth = window.innerWidth;
-        screenHeight = window.innerHeight;
-        getFontWidth();
-        // let vpWidth = window.innerWidth;
-        // let vpHeight = window.innerHeight;
-
-        // hCells = Math.ceil(vpWidth / cellWidth);
-        // vCells = Math.ceil(vpHeight / cellHeight);
-
-        // requestAnimationFrame(doTick);
+        document.fonts?.ready.then(measure);
+        loop();
+        return () => clearTimeout(timer);
     });
-
-    onDestroy(() => {
-        if (!browser) return;
-    });
-    // const doTick = () => {
-    //     tick += 1;
-
-    //     trails = trails.map((item) => {
-    //         let x = item[0]
-    //         let y = item[1]
-
-    //         y += 1
-
-    //         return [x, y]
-    //     })
-
-    //     trails = trails.filter(item => item[1] - 3 <= vCells)
-
-    //     if (Math.random() < trailProbability) {
-    //         trails = [...trails, [randomIntRange(0, hCells), 0]]
-    //     }
-
-    //     // Commenting this speeds up dev tools significantly - logging is laggy!
-    //     // console.log({trails})
-
-    //     setTimeout(() => {
-    //         tickHandle = requestAnimationFrame(doTick);
-    //     }, tickSpeed);
-    // };
-
-    // const randomIntRange = (min: number, max: number) =>
-    //     Math.floor(Math.random() * (max - min + 1)) + min;
-
-    // const numberWithinRange = (number: number, center: number, range: number) =>
-    //     center - range < number && number < center + range;
-
-    // const getCellOpacity = (x, y) => {
-    //     for (const trail of trails) {
-    //         const trailX = trail[0]
-    //         const trailY = trail[1]
-
-    //         if (trailX === x) {
-    //             if (trailY === y) {
-    //                 return 1.0
-    //             } else if (trailY === y + 1) {
-    //                 return 0.8
-    //             } else if (trailY === y + 2) {
-    //                 return 0.7
-    //             } else if (trailY === y + 3) {
-    //                 return 0.6
-    //             } else if (trailY === y + 4) {
-    //                 return 0.5
-    //             } else if (trailY === y + 5) {
-    //                 return 0.4
-    //             } else if (trailY === y + 6) {
-    //                 return 0.3
-    //             }
-
-    //         }
-    //     }
-
-    //     return 0.0
-    // }
-
-    // const fmix32 = (h: number) => {
-    //     h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
-    //     h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-    //     return (h ^ (h >>> 16)) >>> 0;
-    // };
-
-    // const hash2 = (x: number, y: number, seed = 0) =>
-    //     fmix32(seed ^ Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1));
-
-    // const HASH_SEED = 69420
-
-    // const getCellBit = (x: number, y: number) => hash2(x, y, HASH_SEED) & 1
-
-    // const getCellMagic = (x: number, y: number) =>
-    //     MAGIC_CHARACTERS[hash2(x, y, HASH_SEED) % MAGIC_CHARACTERS.length]
-
-    // const getCellChar = (x: number, y: number) => {
-    //     if (textRenderStyle === "basic") {
-    //         return 'a'
-    //     } else if (textRenderStyle === "binary") {
-    //         return getCellBit(x, y)
-    //     } else if (textRenderStyle === "magic") {
-    //         return getCellMagic(x, y)
-    //     }
-    // }
 </script>
 
-<main bind:this={mainEl}>
-    <!-- {#each { length: vCells } as _, y}
-        {#each { length: hCells } as _, x}
-            <p class="cell" style="--cell-y: {y}; --cell-x: {x}; --cell-opacity: {getCellOpacity(x, y)};">{getCellChar(x, y)}</p>
-        {/each}
-    {/each} -->
+<main
+    bind:clientWidth={screenWidth}
+    bind:clientHeight={screenHeight}
+    style:--main={mainColour}
+    style:--font-size="{fontSize}px"
+    style:--cell-h="{cellHeight}px"
+    style:--background-opacity={backgroundOpacity}
+    style:--twinkle-duration="{twinkleDuration}ms"
+>
+    <span class="grid-text probe" bind:this={probeEl} aria-hidden="true">{"0".repeat(PROBE_LENGTH)}</span>
 
-    <div class="background-layer">
-        {#each { length: 30} as _, i}
-        {/each}
-        <pre>{#each { length: verticalCells } as _, i}{"*".repeat(horizontalCells)}<br/>{/each}</pre>
-    </div>
+    <pre class="grid-text background" aria-hidden="true">{backgroundText}</pre>
+
+    {#each twinkles as twinkle, i}
+        <span
+            class="grid-text twinkle"
+            style:transform="translate({twinkle.x * cellWidth}px, {twinkle.y * cellHeight}px)"
+            style:animation-delay="{twinkle.delay}ms"
+            onanimationiteration={() => moveTwinkle(i)}
+            aria-hidden="true">{charAt(twinkle.x, twinkle.y)}</span>
+    {/each}
+
+    {#each trails as trail (trail.id)}
+        <div
+            class="grid-text trail"
+            style:transform="translate({trail.x * cellWidth}px, {(trail.head - trailLength + 1) * cellHeight}px)"
+        >
+            <span class="trail-body">{trailBody(trail)}</span>
+            <span class="trail-head">{charAt(trail.x, trail.head)}</span>
+        </div>
+    {/each}
 </main>
 
 <style>
     main {
-        background-color: black;
-        color: white;
-        font-family: monospace;
-
-        width: 100%;
-        height: 100%;
-
-        margin: 0;
-        padding: 0;
         position: relative;
-
         width: 100%;
         height: 100%;
-        font-size: 16px;
-    }
-
-    pre {
-        font-size: 16px;
-        line-height: 1;
-        letter-spacing: 0;
-        font-family: monospace;
         margin: 0;
         padding: 0;
+        overflow: hidden;
+
+        color: var(--main);
+        /* background: radial-gradient(
+            ellipse at 50% 0%,
+            color-mix(in srgb, var(--main) 18%, black),
+            black 75%
+        ); */
+        background: linear-gradient(
+            180deg,
+            black,
+            black 50%,
+            rgb(0, 63, 0)
+        )
     }
 
-    .cell {
+    /* Shared by everything placed on the grid, so they all line up. */
+    .grid-text {
         position: absolute;
-        opacity: var(--cell-opacity);
-
-        left: calc(16px * var(--cell-x));
-        top: calc(16px * var(--cell-y));
-    }
-
-    p {
+        top: 0;
+        left: 0;
         margin: 0;
         padding: 0;
+
+        font-family: monospace;
+        font-size: var(--font-size);
+        line-height: var(--cell-h);
+        letter-spacing: 0;
+        white-space: pre;
     }
 
-    p {
-        height: 16px;
-        width: 16px;
+    .probe {
+        visibility: hidden;
+        pointer-events: none;
+    }
+
+    .background {
+        opacity: var(--background-opacity);
+    }
+
+    .twinkle {
+        opacity: 0;
+        animation: twinkle var(--twinkle-duration) ease-in-out infinite;
+        /* text-shadow: 0 0 calc(var(--font-size) / 2) var(--main); */
+    }
+
+    @keyframes twinkle {
+        0%,
+        100% {
+            opacity: 0;
+        }
+        50% {
+            opacity: 0.7;
+        }
+    }
+
+    .trail-body,
+    .trail-head {
+        display: block;
+    }
+
+    /* Fade from transparent at the tail to full colour just above the head. */
+    .trail-body {
+        mask-image: linear-gradient(to bottom, transparent, black);
+    }
+
+    .trail-head {
+        /* color: color-mix(in srgb, var(--main) 30%, white); */
+        /* text-shadow: 0 0 calc(var(--font-size) / 2) var(--main); */
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .twinkle {
+            animation: none;
+        }
     }
 </style>
