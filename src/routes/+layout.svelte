@@ -18,4 +18,11 @@
 		width: 100vw;
         height: 100vh;
 	}
+
+	:global(*),
+	:global(*::before),
+	:global(*::after) {
+		box-sizing: border-box;
+		image-rendering: pixelated;
+	}
 </style>
