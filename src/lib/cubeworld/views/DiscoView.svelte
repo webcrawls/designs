@@ -49,8 +49,10 @@
 
 <AnimLayer {anim} />
 <!-- <DebugText {lines} transparent /> -->
-{#if ev?.phase === 'ready'}
-    <button class="start" onclick={() => game.startEvent(block)}>start</button>
+{#if ev?.phase === 'ready' || ev?.phase === 'cooldown'}
+    <button class="start" disabled={ev.phase === 'cooldown'} onclick={() => game.startEvent(block)}>
+        {ev.phase === 'cooldown' ? `${Math.ceil(ev.timer)}s` : 'start'}
+    </button>
 {/if}
 
 <style>

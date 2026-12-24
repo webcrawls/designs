@@ -11,6 +11,7 @@
         inset: 0;
         width: 100%;
         height: 100%;
+        object-fit: contain; /* wide blocks are a few px wider than their art: center it, don't stretch it */
         image-rendering: pixelated;
     }
 </style>

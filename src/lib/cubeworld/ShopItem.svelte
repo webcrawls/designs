@@ -3,13 +3,16 @@
     import type { BlockType, DragPayload } from './blocks'
     import { BLOCK_TYPES } from './blocks'
     import { BLOCK_VIEWS } from './views'
+    import type { Game } from './game.svelte'
 
     let {
+        game,
         type,
         price,
         freeLeft = 0,
         disabled = false
     }: {
+        game: Game
         type: BlockType
         price: number
         /** free ones left (shown instead of the price) */
@@ -26,11 +29,20 @@
         const payload: DragPayload = { type }
         e.dataTransfer.setData('text/plain', JSON.stringify(payload))
         e.dataTransfer.effectAllowed = 'copy'
+        game.dragging = payload
     }
 </script>
 
 <div class="shop-item" class:disabled>
-    <div class="icon" draggable={!disabled} role="button" tabindex="0" aria-disabled={disabled} {ondragstart}>
+    <div
+        class="icon"
+        draggable={!disabled}
+        role="button"
+        tabindex="0"
+        aria-disabled={disabled}
+        {ondragstart}
+        ondragend={() => game.endDrag()}
+    >
         {#if 'sprite' in icon}
             <img src={icon.sprite} alt={BLOCK_TYPES[type].name} draggable="false" />
         {:else}
@@ -56,7 +68,7 @@
         opacity: 0.5;
     }
 
-    /* same size/frame as a placed block (Block.svelte) */
+    /* same size/frame as a placed block (Block.svelte); always square, wide art is scaled down to fit */
     .icon {
         width: 136px;
         height: 136px;
@@ -73,6 +85,7 @@
     .icon img {
         width: 100%;
         height: 100%;
+        object-fit: contain;
         image-rendering: pixelated;
     }
 

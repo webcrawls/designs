@@ -1,7 +1,9 @@
 <script lang="ts">
     import type { Snippet } from 'svelte'
     import Block from './Block.svelte'
-    import type { BlockState, DragPayload } from './blocks'
+    import figureIcon from '#lib/cubeworld/assets/icon-figure.png'
+    import { widthOf, type BlockState } from './blocks'
+    import { BLOCK_VIEWS } from './views'
     import type { Stick } from './sticks'
     import type { Game, Toast } from './game.svelte'
 
@@ -12,7 +14,6 @@
         sticks = [],
         toasts = [],
         ontoastend,
-        ondrop,
         info
     }: {
         game: Game
@@ -21,52 +22,78 @@
         sticks?: Stick[]
         toasts?: Toast[]
         ontoastend?: (id: string) => void
-        ondrop: (payload: DragPayload) => void
         /** contents of the "?" menu */
         info?: Snippet
     } = $props()
 
-    let hovering = $state(false)
+    /** in cells */
+    let width = $derived(block ? widthOf(block.type) : 1)
+    /** would the dragged block land (partly) on this slot? */
+    let hovering = $derived(game.dragOver?.some(([r, c]) => r === pos[0] && c === pos[1]) ?? false)
+    /** would the dragged block's own output suffer or gain here? */
+    let effect = $derived(hovering ? game.landingEffect() : null)
+    let problems = $derived(block ? game.problems(block.id) : [])
+    /** is someone passing through: not coming here, and not leaving here? (only for blocks that ask for the badge) */
+    let passing = $derived(
+        !!block &&
+            !!BLOCK_VIEWS[block.type].passingBadge &&
+            sticks.some((s) => s.targetId && s.targetId !== block.id && s.fromId !== block.id)
+    )
 
-    function ondragover(e: DragEvent) {
-        if (block) return // occupied: not a drop target (move the block out first)
+    function ondragover(e: DragEvent & { currentTarget: HTMLElement }) {
+        if (!game.dragging) return // not one of our blocks
+        // occupied: not a drop target. Except a wide block over itself, so it can shift over by one
+        if (block && !(width > 1 && block.id === game.dragging.id)) return
+
+        const box = e.currentTarget.getBoundingClientRect()
+        const cellInSlot = Math.min(width - 1, Math.max(0, Math.floor(((e.clientX - box.left) / box.width) * width)))
+        const cells = game.footprint(pos[0], pos[1] + cellInSlot)
+
+        // fires constantly, so only update when it would land somewhere else
+        const now = game.dragOver?.[0]
+        if (now?.[0] !== cells?.[0][0] || now?.[1] !== cells?.[0][1]) game.dragOver = cells
+        if (!cells) return // doesn't fit here
+
         e.preventDefault() // required to allow dropping
         if (e.dataTransfer) {
             e.dataTransfer.dropEffect = e.dataTransfer.effectAllowed === 'move' ? 'move' : 'copy'
         }
-        hovering = true
     }
 
-    function handleDrop(e: DragEvent) {
+    function ondrop(e: DragEvent) {
         e.preventDefault()
-        hovering = false
-        const raw = e.dataTransfer?.getData('text/plain')
-        if (!raw) return
-        try {
-            const payload: DragPayload = JSON.parse(raw)
-            if (payload.type) ondrop(payload)
-        } catch {
-            // not one of our blocks
-        }
+        const { dragging, dragOver } = game
+        game.endDrag() // a moved block is re-created in its new slot, so its own dragend may never fire
+        if (dragging && dragOver) game.place(dragging, dragOver)
     }
 </script>
 
 <div
     class="block-slot"
     class:hovering
+    class:hurt={effect === 'hurt'}
+    class:help={effect === 'help'}
     class:filled={block}
+    style:grid-row={pos[0] + 1}
+    style:grid-column="{pos[1] + 1} / span {width}"
     {ondragover}
-    ondragleave={() => (hovering = false)}
-    ondrop={handleDrop}
+    ondragleave={() => (game.dragOver = null)}
+    {ondrop}
     role="gridcell"
     tabindex="-1"
 >
     {#if block}
-        <Block {game} {block} from={pos} {sticks} {toasts} {ontoastend} />
+        <Block {game} {block} {sticks} {toasts} {ontoastend} />
         {#if info}
-            <!-- no box of its own: hovering the "?" or the menu (both inside) keeps the menu open -->
+            <!-- no box of its own: hovering a badge or the menu (all inside) keeps the menu open -->
             <div class="info">
-                <div class="info-button">?</div>
+                <div class="badges">
+                    {#if passing}
+                        <div class="badge figure"><img src={figureIcon} alt="Someone passing through" draggable="false" /></div>
+                    {/if}
+                    {#if problems.length}<div class="badge problem">!</div>{/if}
+                    <div class="badge help">?</div>
+                </div>
                 <div class="info-menu">{@render info()}</div>
             </div>
         {/if}
@@ -77,7 +104,6 @@
     .block-slot {
         width: 100%;
         height: 100%;
-        aspect-ratio: 1 / 1;
         display: grid;
         place-items: center;
         border: 2px dashed rgba(0, 0, 0, 0.3);
@@ -93,13 +119,17 @@
         display: contents;
     }
 
-    /* top-right corner, inside the block's border; only while hovering the block */
-    .info-button {
+    /* top-right corner, inside the block's border */
+    .badges {
         position: absolute;
         top: 8px;
         right: 8px;
         z-index: 2;
-        visibility: hidden;
+        display: flex;
+        gap: 2px;
+    }
+
+    .badge {
         padding: 0 4px;
         border: 3px groove black;
         background: white;
@@ -108,7 +138,30 @@
         cursor: help;
     }
 
-    .block-slot:hover .info-button {
+    .badge.figure {
+        display: grid;
+        place-items: center;
+        padding: 0 1px;
+    }
+
+    .badge.figure img {
+        width: 12px;
+        height: 12px;
+        image-rendering: pixelated;
+    }
+
+    /* always visible */
+    .badge.problem {
+        border-color: red;
+        color: red;
+    }
+
+    /* only while hovering the block */
+    .badge.help {
+        visibility: hidden;
+    }
+
+    .block-slot:hover .badge.help {
         visibility: visible;
     }
 
@@ -133,5 +186,16 @@
     .block-slot.hovering {
         background-color: rgba(255, 255, 255, 0.3);
         border-color: black;
+    }
+
+    /* 2px border + 2px shadow, to match the 4px on affected blocks (Block.svelte) */
+    .block-slot.hurt {
+        border: 2px solid red;
+        box-shadow: inset 0 0 0 2px red;
+    }
+
+    .block-slot.help {
+        border: 2px solid limegreen;
+        box-shadow: inset 0 0 0 2px limegreen;
     }
 </style>

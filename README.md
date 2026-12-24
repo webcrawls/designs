@@ -14,3 +14,7 @@ a matrix lookin type thing
     - has a 10% chance of adding a 'trail' element to an array of trails, with a random x position and a y position of 0
     - increases the y of each existing trail
     - filters out any trails with a y position greater than the height of the screen (in cell heights)
+
+## designs/cubeworld
+
+- 

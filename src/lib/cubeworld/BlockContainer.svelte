@@ -9,19 +9,21 @@
 <div class='block-containers' style:--cols={game.grid[0].length}>
     {#each game.grid as row, r}
         {#each row as id, c}
-            <BlockSlot
-                {game}
-                block={id ? game.blocks[id] : null}
-                sticks={id ? game.sticksByBlock[id] : []}
-                toasts={id ? game.toastsByBlock[id] : []}
-                ontoastend={(toastId) => game.removeToast(toastId)}
-                pos={[r, c]}
-                ondrop={(payload) => game.place(r, c, payload)}
-            >
-                {#snippet info()}
-                    {#if id}<BlockInfo {game} blockId={id} />{/if}
-                {/snippet}
-            </BlockSlot>
+            <!-- a wide block gets one wide slot, at its leftmost cell; skip the others it covers -->
+            {#if !id || game.cells[id]?.[1] === c}
+                <BlockSlot
+                    {game}
+                    block={id ? game.blocks[id] : null}
+                    sticks={id ? game.sticksByBlock[id] : []}
+                    toasts={id ? game.toastsByBlock[id] : []}
+                    ontoastend={(toastId) => game.removeToast(toastId)}
+                    pos={[r, c]}
+                >
+                    {#snippet info()}
+                        {#if id}<BlockInfo {game} blockId={id} />{/if}
+                    {/snippet}
+                </BlockSlot>
+            {/if}
         {/each}
     {/each}
 </div>

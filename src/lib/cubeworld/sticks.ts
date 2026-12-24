@@ -10,7 +10,7 @@ export type StickState =
     | 'partying'
 export type Dir = 'left' | 'right' | 'up' | 'down'
 /** what the stick has decided to do (it may still be walking there) */
-export type Activity = 'work' | 'rest' | 'visit' | 'idle' | 'party'
+export type Activity = 'work' | 'rest' | 'party'
 
 /**
  * A buff a stick carries. `remaining` only counts down once `ticking`, which starts the first time
@@ -23,9 +23,11 @@ export const WALK_SPEED = 0.5
 
 /** seconds a stick stands around before deciding what to do next */
 export const IDLE_TIME: [min: number, max: number] = [2, 5]
-/** seconds a visitor hangs out before deciding again */
-export const VISIT_TIME: [min: number, max: number] = [4, 8]
-/** how far (in blocks) an idle stick waddles */
+/** seconds a rest lasts at least, even with full energy. Activities have their own (RELAX_ACTIVITIES) */
+export const REST_TIME: [min: number, max: number] = [4, 8]
+/** how many blocks away a stick will go to rest somewhere other than home (e.g. a lake) */
+export const REST_RANGE = 3
+/** how far (in blocks) a stick resting at home waddles at a time */
 export const WADDLE_DISTANCE = 0.2
 
 /** energy lost per second of work (full -> tired in ~25s) */
@@ -41,16 +43,24 @@ export type Stick = {
     homeId: string
     /** the block it's currently in (moves with the block if the block is dragged) */
     blockId: string
-    /** horizontal position inside the block, 0 (left edge) .. 1 (right edge); frame is centered here */
+    /** horizontal position inside the block, in cells: 0 = left edge, 1 = right edge (2 in a 2-wide block) */
     x: number
+    /** random -1..1, new for each trip: how high/low it's drawn in blocks with a `relax` spread */
+    y: number
+    /** random 0..1, new for each trip: which of the block's RELAX_ACTIVITIES it does there */
+    relaxRoll: number
     /** 1 = facing right, -1 = facing left */
     facing: 1 | -1
     state: StickState
     activity: Activity | null
     /** block the current activity happens in (a mine spot is reserved by targeting it) */
     targetId: string | null
-    /** countdown for the current state (idle wait, transition length) */
+    /** block it set off from on its current trip */
+    fromId: string | null
+    /** countdown for the current state (idle wait, transition length, shortest rest) */
     timer: number
+    /** while resting at home: seconds until it waddles again */
+    waddleTimer: number
     /** block ids still to travel through, next first. Empty = in the destination block. */
     path: string[]
     /** where to stand once in the destination block */
@@ -61,10 +71,10 @@ export type Stick = {
     phase: 'exit' | 'enter' | null
     /** index into TRANSITIONS[dir], picked at random when the transition starts */
     variant: number
-    /** spot to walk to before going up/down (the middle), so transitions aren't clipped */
-    waypointX: number | null
     /** 0..1 */
     energy: number
+    /** 0..1 progress toward the next item, while working */
+    workProgress: number
     /** always-running clock (seconds) for looping animations */
     animTime: number
     buffs: Buff[]
@@ -86,6 +96,7 @@ export function buffMult(s: Stick, stat: BuffDef['stat']) {
 }
 
 export const randomBetween = ([min, max]: [number, number]) => min + Math.random() * (max - min)
+/** a random spot in a room, away from the edges */
 export const randomX = () => randomBetween([0.2, 0.8])
 export const randomIdleTime = () => randomBetween(IDLE_TIME)
 
@@ -95,18 +106,22 @@ export function createStick(homeId: string): Stick {
         homeId,
         blockId: homeId,
         x: randomX(),
+        y: 0,
+        relaxRoll: 0,
         facing: Math.random() < 0.5 ? 1 : -1,
         state: 'idle',
         activity: null,
         targetId: null,
+        fromId: null,
         timer: randomIdleTime(),
+        waddleTimer: 0,
         path: [],
         targetX: 0.5,
         dir: null,
         phase: null,
         variant: 0,
-        waypointX: null,
         energy: 1,
+        workProgress: 0,
         animTime: Math.random() * 10, // offset so sticks don't loop in lockstep
         buffs: []
     }

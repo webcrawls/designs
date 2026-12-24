@@ -1,6 +1,7 @@
 <script lang="ts">
     import ShopItem from "./ShopItem.svelte";
     import ControlBar from "./ControlBar.svelte";
+    import Inventory from "./Inventory.svelte";
     import BlockContainer from "./BlockContainer.svelte";
     import { BLOCK_TYPES, type BlockType } from "./blocks";
     import { Game } from "./game.svelte";
@@ -20,10 +21,18 @@
         <div class="block-info">
             <p>Coins: {game.coins}</p>
             <p>Population: {game.population}</p>
+            <p>Work spots: {game.workSpots.taken}/{game.workSpots.total}</p>
+            <p>
+                Grid: {game.grid[0].length}x{game.grid.length}
+                <button disabled={game.coins < game.gridPrice()} onclick={() => game.upgradeGrid()}>
+                    Upgrade ({game.gridPrice()})
+                </button>
+            </p>
+            <Inventory {game} />
         </div>
         <div class='block-selector'>
             {#each Object.keys(BLOCK_TYPES) as BlockType[] as type}
-                <ShopItem {type} price={game.priceOf(type)} freeLeft={game.freeLeft(type)} disabled={!game.canAfford(type)} />
+                <ShopItem {game} {type} price={game.priceOf(type)} freeLeft={game.freeLeft(type)} disabled={!game.canAfford(type)} />
             {/each}
         </div>
     </aside>
